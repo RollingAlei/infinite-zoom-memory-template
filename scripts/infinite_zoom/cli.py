@@ -110,7 +110,8 @@ def _render_group(photo_paths: list[Path], ratio_key: str, args,
                 im.load()
                 prepared, _ = prepare_photo(
                     im, ratio=ratio, canvas_size=args.canvas_size,
-                    grain_mode=args.grain, border_frac=args.border)
+                    grain_mode=args.grain, border_frac=args.border,
+                    fit=args.fit)
         except Exception as exc:  # HEIC 等格式缺依赖时给出明确提示
             raise RuntimeError(f"无法读取 {p.name}：{exc}") from exc
         images.append(prepared)
@@ -128,7 +129,8 @@ def _render_group(photo_paths: list[Path], ratio_key: str, args,
                          steps=args.steps, hold_seconds=args.hold,
                          supersample=args.supersample,
                          position_power=args.position_power,
-                         hand_amp_frac=args.hand_amp)
+                         hand_amp_frac=args.hand_amp,
+                         bg_fixed=args.bg_fixed)
     print(f"完成：{output_path}")
 
 
@@ -155,6 +157,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                     help="输出视频宽度（像素），默认 1080")
     ap.add_argument("--border", type=float, default=0.0,
                     help="相纸白边占短边比例，默认 0 不加白边、干净利落")
+    ap.add_argument("--fit", default="cover", choices=["cover", "contain"],
+                    help="cover（默认）裁剪铺满、无模糊边无白边；contain 完整保留照片、用模糊背景填充留白")
+    ap.add_argument("--bg-fixed", action=argparse.BooleanOptionalAction, default=True,
+                    help="（默认开启）背景固定全屏、清晰不暗，只有前景缩小退角落，消除角落暗部放大造成的黑场；--no-bg-fixed 回到旧的统一相机透视")
     ap.add_argument("--loop", action="store_true",
                     help="做闭环（结尾回到第一张）；默认停在最后一张")
     ap.add_argument("--shadow", action="store_true",

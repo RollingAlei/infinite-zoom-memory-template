@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 照片适配模块（不做任何胶片风格化，保持用户原图）
-职责：把任意宽高比的照片保持原比例（不裁剪、不拉伸）适配到统一画布：
-  清晰原图 contain 完整居中 + 同款照片 cover 放大模糊并压暗的背景，
-  输出统一尺寸卡片；照片比例与画布一致时直接铺满、等同原图。
+职责：把任意宽高比的照片适配到统一画布。默认 fit="cover"：等比放大后中心
+  裁剪、铺满整个画框，没有任何模糊边/白边/拉伸，比例不一致时只裁掉照片边缘；
+  fit="contain" 为备用：完整保留照片不裁剪，比例不一致时才用同款照片模糊压暗
+  填充留白。照片比例与画布一致时直接铺满、等同原图。
 """
 from __future__ import annotations
 
@@ -39,8 +40,16 @@ def _contain_resize(im: Image.Image, W: int, H: int) -> Image.Image:
     return im.resize((nw, nh), Image.LANCZOS)
 
 
-def build_card(im: Image.Image, W: int, H: int) -> Image.Image:
-    """清晰 contain 原图 + 同款 cover 模糊压暗背景，合成统一 W×H 卡片，保持原比例。"""
+def build_card(im: Image.Image, W: int, H: int, fit: str = "cover") -> Image.Image:
+    """把照片适配到统一 W×H 卡片。
+
+    fit="cover"（默认）：等比放大后中心裁剪、铺满整个画框，没有任何模糊边/白边；
+        比例不一致时只裁掉照片边缘，不拉伸、不留空。
+    fit="contain"（备用）：完整保留照片不裁剪，比例不一致时用同款照片模糊压暗填充留白。
+    """
+    if fit == "cover":
+        return _cover_resize(im, W, H)
+
     # 比例一致：直接铺满，等同原图，不引入模糊
     if abs(im.width / im.height - W / H) < 1e-3:
         return im.resize((W, H), Image.LANCZOS)
@@ -87,10 +96,10 @@ def read_oriented(path) -> tuple[str, Image.Image]:
 
 def prepare_photo(img: Image.Image, ratio: float, canvas_size: int,
                   grain_mode: str = "never", border_frac: float = 0.0,
-                  rng=None) -> tuple[Image.Image, dict]:
+                  fit: str = "cover", rng=None) -> tuple[Image.Image, dict]:
     """
     单张照片适配（不胶片化、保持原图）：
-    转 RGB -> 保持原比例生成统一尺寸卡片（清晰主体 + 必要时模糊背景）-> 可选白边。
+    转 RGB -> 生成统一尺寸卡片（默认 cover 裁剪铺满、无填充；contain 才用模糊背景）-> 可选白边。
     grain_mode 仅为兼容旧入口保留，不再产生任何风格处理。
     """
     W = canvas_size
@@ -98,7 +107,7 @@ def prepare_photo(img: Image.Image, ratio: float, canvas_size: int,
 
     # 应用 EXIF 方向（如横像素 + orientation 8 的竖构图照片），保证人物朝向正确
     img = ImageOps.exif_transpose(img)
-    card = build_card(img.convert("RGB"), W, H)
+    card = build_card(img.convert("RGB"), W, H, fit)
     card = add_paper_border(card, border_frac)
     if card.size != (W, H):
         card = card.resize((W, H), Image.LANCZOS)

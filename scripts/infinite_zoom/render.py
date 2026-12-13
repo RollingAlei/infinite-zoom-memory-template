@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-逐帧无限拉远（zoom out）渲染——沿用旧版连续相机轨迹，每层照片从高清原图采样。
-
-几何与旧"预合成嵌套 + 整体仿射"完全一致（保证用户认可的运动感觉），区别是
-不再把照片缩小成低清位图再放大，而是每帧对每一层直接用原始高清照片做仿射：
+逐帧无限拉远（zoom out）渲染——每层照片都从高清原图直接采样，清晰、无白边。
 
   P(anchor)              全屏照片 -> 角落小图的"世界坐标"局部矩阵
-  F(t)                   旧版推近相机（t=1 对准角落小图放大 -> t=0 看整张）
+  F(t)                   推近相机（t=1 对准角落小图放大 -> t=0 看整张）
   段 i 中各照片的世界矩阵：
-      照片 i+1 : I
-      照片 j   : P_i @ P_{i-1} @ ... @ P_j   (j <= i)
-  输出矩阵 M = F(t) @ W_j，所有照片跟随同一相机（同轨迹），因此清晰、无白边。
+      照片 j : P_i @ P_{i-1} @ ... @ P_j   (j <= i)
+
+默认 bg_fixed=True（分层铺满，根治"黑场"）：
+  * 背景照片 i+1 固定全屏（矩阵 I），始终清晰、铺满、不暗、不晃；
+  * 前景组沿 F(t) 从全屏平滑缩小、退到角落，运动轨迹与旧版完全一致；
+  * 段末静止帧（背景全屏 + 角落小图）与旧统一相机模型逐像素相同。
+  旧统一相机（背景跟随 F 从角落放大）会在过渡前半段把照片角落暗部极端放大、
+  形成一大片模糊黑场，仅在需要该透视时用 --no-bg-fixed 回到旧模式。
 
 默认 steps=0 平滑、hold=0 不停留，产出可在剪映里继续按音乐节奏抽帧的母版。
 """
@@ -117,13 +119,19 @@ def _paste_layer(canvas: Image.Image, source: Image.Image, M: np.ndarray) -> Non
 
 
 def _draw_frame(sources, anchors, P, seg: int, t: float,
-                W: int, H: int, hand_at, position_power: float = 1.0) -> Image.Image:
-    """段 i、相机参数 t 下绘制单帧：背景照片 i+1 稳定，前景组做手拖动。"""
+                W: int, H: int, hand_at, position_power: float = 1.0,
+                bg_fixed: bool = True) -> Image.Image:
+    """段 i、相机参数 t 下绘制单帧：背景照片 i+1 稳定，前景组做手拖动。
+
+    bg_fixed=False（旧统一相机）：背景跟随 F 从角落放大铺满，有连续透视。
+    bg_fixed=True（分层铺满）：背景始终全屏固定、清晰不暗，只有前景组沿 F 缩小
+        退到角落；避免照片角落暗部被极端放大造成的"黑场/模糊边"。
+    """
     canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     F = _camera_forward(anchors[seg], W, H, t, position_power)
 
-    # 背景照片 i+1（世界矩阵 I）：只用稳定相机，不参与手拖动、不晃
-    _paste_layer(canvas, sources[seg + 1], F)
+    # 背景照片 i+1：固定全屏（bg_fixed）或跟随稳定相机 F；都不参与手拖动、不晃
+    _paste_layer(canvas, sources[seg + 1], _IDENTITY if bg_fixed else F)
 
     # 人手扰动矩阵（屏幕空间：绕屏幕中心轻微旋转 + 平移），只作用于前景组
     u = 1.0 - t
@@ -147,7 +155,8 @@ def render_zoomout_video(images, anchors, out_w: int, out_h: int, fps: int,
                          steps: int = 0, hold_seconds: float = 0.0,
                          supersample: float = 2.0,
                          position_power: float = 1.0,
-                         hand_amp_frac: float = 0.0) -> Path:
+                         hand_amp_frac: float = 0.0,
+                         bg_fixed: bool = True) -> Path:
     """
     从高清原图渲染连续拉远母版并编码 H.264 mp4。
 
@@ -200,10 +209,11 @@ def render_zoomout_video(images, anchors, out_w: int, out_h: int, fps: int,
             if steps and steps >= 2:
                 cont = round(cont * (steps - 1)) / (steps - 1)
             save_repeat(_draw_frame(sources, anchors, P, seg, 1.0 - cont,
-                                    iw, ih, hand_at, position_power), 1)
+                                    iw, ih, hand_at, position_power,
+                                    bg_fixed), 1)
         # 段终点（t=0，下一张全屏），此时 hand 包络归零、画面稳定，按需停留
         end_frame = _draw_frame(sources, anchors, P, seg, 0.0, iw, ih,
-                                hand_at, position_power)
+                                hand_at, position_power, bg_fixed)
         save_repeat(end_frame, max(1, hold_frames))
 
     return _encode_frames(frame_dir, fps, output_path)
